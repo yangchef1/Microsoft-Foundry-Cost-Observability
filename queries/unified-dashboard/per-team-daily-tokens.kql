@@ -1,0 +1,34 @@
+// Unified panel — Per-team daily tokens
+// Visualization: Bar chart
+// Source: docs/en/13-unified-dashboard.md (section 13.3)
+// Scope: cross-workspace Unified Cost Dashboard (union of all team law-{team})
+// NOTE: Replace <LAW_CATALOG_ID> / <LAW_IMAGE_ID> with each team's Log Analytics
+//       workspace Resource ID (see section 13.1). Add one workspace(...) line per team.
+
+let all_logs = union
+  workspace('<LAW_CATALOG_ID>').AzureDiagnostics,
+  workspace('<LAW_IMAGE_ID>').AzureDiagnostics;
+let all_metrics = union
+  workspace('<LAW_CATALOG_ID>').AzureMetrics,
+  workspace('<LAW_IMAGE_ID>').AzureMetrics;
+let team_tokens = all_metrics
+| where ResourceProvider == "MICROSOFT.COGNITIVESERVICES"
+| where MetricName in ("InputTokens", "OutputTokens")
+| extend team_name = extract("resourcegroups/rg-(.*)-ai-foundry", 1, _ResourceId)
+| summarize
+    InputTokens = sumif(Total, MetricName == "InputTokens"),
+    OutputTokens = sumif(Total, MetricName == "OutputTokens")
+  by bin(TimeGenerated, 1d), team_name;
+let team_bytes = all_logs
+| where ResourceProvider == "MICROSOFT.COGNITIVESERVICES"
+| where Category == "RequestResponse"
+| extend team_name = extract("resourcegroups/rg-(.*)-ai-foundry", 1, _ResourceId)
+| extend req_bytes = todouble(parse_json(properties_s).requestLength)
+| extend resp_bytes = todouble(parse_json(properties_s).responseLength)
+| summarize RequestCount = count(), TotalReqBytes = sum(req_bytes), TotalRespBytes = sum(resp_bytes) by bin(TimeGenerated, 1d), team_name;
+team_bytes
+| join kind=leftouter team_tokens on TimeGenerated, team_name
+| extend InputTokens = iff(coalesce(InputTokens, 0.0) > 0, round(InputTokens), round(TotalReqBytes / 8.0))
+| extend OutputTokens = iff(coalesce(OutputTokens, 0.0) > 0, round(OutputTokens), round(TotalRespBytes / 18.0))
+| project TimeGenerated, team_name, RequestCount, InputTokens, OutputTokens
+| order by TimeGenerated desc

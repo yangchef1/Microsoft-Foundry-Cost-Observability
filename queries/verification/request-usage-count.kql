@@ -1,0 +1,7 @@
+// Verification — Azure OpenAI request usage count
+// Source: docs/en/12-generate-traffic.md (section 12.4)
+// Scope: run in law-{team} > Logs to confirm diagnostic logs are arriving
+
+AzureDiagnostics
+| where Category == "AzureOpenAIRequestUsage"
+| count

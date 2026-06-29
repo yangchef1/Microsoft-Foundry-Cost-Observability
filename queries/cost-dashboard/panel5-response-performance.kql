@@ -1,0 +1,14 @@
+// Panel 5 — Response performance
+// Visualization: Line chart
+// Source: docs/en/09-cost-dashboard-workbook.md (section 9.3)
+// Scope: single-team Cost Dashboard workbook (law-{team})
+
+AzureDiagnostics
+| where ResourceProvider == "MICROSOFT.COGNITIVESERVICES"
+| where Category == "RequestResponse"
+| extend model_name = tostring(parse_json(properties_s).modelName)
+| summarize
+    AvgDurationMs = round(avg(DurationMs), 1),
+    P95DurationMs = round(percentile(DurationMs, 95), 1)
+  by bin(TimeGenerated, 1d), model_name
+| order by TimeGenerated desc

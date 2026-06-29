@@ -1,0 +1,25 @@
+// Panel 1 — Daily token usage
+// Visualization: Bar chart
+// Source: docs/en/09-cost-dashboard-workbook.md (section 9.3)
+// Scope: single-team Cost Dashboard workbook (law-{team})
+
+let tokens = AzureMetrics
+| where ResourceProvider == "MICROSOFT.COGNITIVESERVICES"
+| where MetricName in ("InputTokens", "OutputTokens")
+| summarize
+    MetricsInput = sumif(Total, MetricName == "InputTokens"),
+    MetricsOutput = sumif(Total, MetricName == "OutputTokens")
+  by bin(TimeGenerated, 1d);
+let bytes = AzureDiagnostics
+| where ResourceProvider == "MICROSOFT.COGNITIVESERVICES"
+| where Category == "RequestResponse"
+| extend req_bytes = todouble(parse_json(properties_s).requestLength)
+| extend resp_bytes = todouble(parse_json(properties_s).responseLength)
+| summarize TotalReqBytes = sum(req_bytes), TotalRespBytes = sum(resp_bytes) by bin(TimeGenerated, 1d);
+bytes
+| join kind=leftouter tokens on TimeGenerated
+| extend InputTokens = iff(coalesce(MetricsInput, 0.0) > 0, round(MetricsInput), round(TotalReqBytes / 8.0))
+| extend OutputTokens = iff(coalesce(MetricsOutput, 0.0) > 0, round(MetricsOutput), round(TotalRespBytes / 18.0))
+| extend TotalTokens = InputTokens + OutputTokens
+| project TimeGenerated, InputTokens, OutputTokens, TotalTokens
+| order by TimeGenerated desc

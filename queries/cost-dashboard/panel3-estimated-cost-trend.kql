@@ -1,0 +1,40 @@
+// Panel 3 — Estimated cost trend
+// Visualization: Line chart
+// Source: docs/en/09-cost-dashboard-workbook.md (section 9.3)
+// Scope: single-team Cost Dashboard workbook (law-{team})
+// NOTE: model_pricing values are EXAMPLE prices only. Replace with the official
+//       Azure/Microsoft Foundry pricing for your region before relying on cost numbers.
+
+let model_pricing = datatable(model_name: string, input_per_1k: real, output_per_1k: real) [
+    "gpt-4o",             0.0025,  0.01,
+    "gpt-4.1-mini",       0.0004,  0.0016,
+    "gpt-5.4-mini",       0.0004,  0.0016,
+    "o3-mini",            0.0011,  0.0044,
+    "text-embedding-3-large", 0.00013, 0.0
+];
+let hourly_tokens = AzureMetrics
+| where ResourceProvider == "MICROSOFT.COGNITIVESERVICES"
+| where MetricName in ("InputTokens", "OutputTokens")
+| summarize
+    InputTokens = sumif(Total, MetricName == "InputTokens"),
+    OutputTokens = sumif(Total, MetricName == "OutputTokens")
+  by bin(TimeGenerated, 1d);
+let hourly_models = AzureDiagnostics
+| where ResourceProvider == "MICROSOFT.COGNITIVESERVICES"
+| where Category == "RequestResponse"
+| extend model_name = tostring(parse_json(properties_s).modelName)
+| extend req_bytes = todouble(parse_json(properties_s).requestLength)
+| extend resp_bytes = todouble(parse_json(properties_s).responseLength)
+| summarize TotalRespBytes = sum(resp_bytes), TotalReqBytes = sum(req_bytes), Requests = count() by bin(TimeGenerated, 1d), model_name;
+let daily_total_resp = hourly_models | summarize DayTotalResp = sum(TotalRespBytes), DayTotalReq = sum(TotalReqBytes) by TimeGenerated;
+hourly_models
+| join kind=inner daily_total_resp on TimeGenerated
+| join kind=leftouter hourly_tokens on TimeGenerated
+| extend Weight = iff(DayTotalResp > 0, TotalRespBytes / DayTotalResp, 0.0)
+| extend ReqWeight = iff(DayTotalReq > 0, TotalReqBytes / DayTotalReq, 0.0)
+| extend ModelInputTokens = iff(coalesce(InputTokens, 0.0) > 0, InputTokens * ReqWeight, TotalReqBytes / 8.0)
+| extend ModelOutputTokens = iff(coalesce(OutputTokens, 0.0) > 0, OutputTokens * Weight, TotalRespBytes / 18.0)
+| lookup kind=leftouter model_pricing on model_name
+| extend EstCostUSD = round(ModelInputTokens / 1000.0 * coalesce(input_per_1k, 0.001) + ModelOutputTokens / 1000.0 * coalesce(output_per_1k, 0.002), 4)
+| project TimeGenerated, model_name, EstCostUSD
+| order by TimeGenerated desc

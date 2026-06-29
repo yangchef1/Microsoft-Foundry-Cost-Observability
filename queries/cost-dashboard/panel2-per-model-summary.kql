@@ -1,0 +1,29 @@
+// Panel 2 — Per-model usage summary
+// Visualization: Grid (table)
+// Source: docs/en/09-cost-dashboard-workbook.md (section 9.3)
+// Scope: single-team Cost Dashboard workbook (law-{team})
+
+let model_reqs = AzureDiagnostics
+| where ResourceProvider == "MICROSOFT.COGNITIVESERVICES"
+| where Category == "RequestResponse"
+| extend model_name = tostring(parse_json(properties_s).modelName)
+| extend req_bytes = todouble(parse_json(properties_s).requestLength)
+| extend resp_bytes = todouble(parse_json(properties_s).responseLength)
+| summarize
+    Requests = count(),
+    AvgDurationMs = round(avg(DurationMs), 1),
+    TotalReqBytes = sum(req_bytes),
+    TotalRespBytes = sum(resp_bytes)
+  by model_name;
+let total_req = toscalar(model_reqs | summarize sum(TotalReqBytes));
+let total_resp = toscalar(model_reqs | summarize sum(TotalRespBytes));
+let total_input = toscalar(AzureMetrics | where ResourceProvider == "MICROSOFT.COGNITIVESERVICES" | where MetricName == "InputTokens" | summarize sum(Total));
+let total_output = toscalar(AzureMetrics | where ResourceProvider == "MICROSOFT.COGNITIVESERVICES" | where MetricName == "OutputTokens" | summarize sum(Total));
+model_reqs
+| extend ReqWeight = iff(total_req > 0, TotalReqBytes / total_req, 0.0)
+| extend RespWeight = iff(total_resp > 0, TotalRespBytes / total_resp, 0.0)
+| extend InputTokens = iff(coalesce(total_input, 0.0) > 0, round(total_input * ReqWeight), round(TotalReqBytes / 8.0))
+| extend OutputTokens = iff(coalesce(total_output, 0.0) > 0, round(total_output * RespWeight), round(TotalRespBytes / 18.0))
+| extend TotalTokens = InputTokens + OutputTokens
+| project model_name, Requests, InputTokens, OutputTokens, TotalTokens, AvgDurationMs
+| order by TotalTokens desc
